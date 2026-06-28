@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>MoneyManager · Expense Tracker</title>
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💸</text></svg>" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+
+<!-- ===================== AUTH ===================== -->
+<div id="authScreen" class="auth-screen">
+  <div class="auth-card">
+    <div class="brand"><span class="brand-mark">💸</span><h1>MoneyManager</h1></div>
+    <p class="brand-tag">Track every rupee. Spot the leaks. Stay under your limit.</p>
+
+    <div class="seg" id="authToggle">
+      <button class="seg-btn active" data-mode="login">Log in</button>
+      <button class="seg-btn" data-mode="register">Sign up</button>
+    </div>
+
+    <form id="authForm" class="auth-form" autocomplete="on">
+      <label class="field" data-only="register">
+        <span>Display name</span>
+        <input name="displayName" type="text" placeholder="Pronoy" />
+      </label>
+      <label class="field">
+        <span>Username</span>
+        <input name="username" type="text" autocapitalize="none" autocomplete="username" placeholder="pronoy" required />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input name="password" type="password" autocomplete="current-password" placeholder="••••••" required />
+      </label>
+      <label class="field" data-only="register">
+        <span>Email <em>(optional)</em></span>
+        <input name="email" type="email" placeholder="you@example.com" />
+      </label>
+      <button class="btn btn-primary btn-block" type="submit" id="authSubmit">Log in</button>
+      <p class="auth-msg" id="authMsg"></p>
+    </form>
+  </div>
+  <p class="auth-foot">Your data lives in your own Google Sheet. No bank logins, no third parties.</p>
+</div>
+
+<!-- ===================== APP ===================== -->
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-mark sm">💸</span>
+      <strong id="topTitle">Dashboard</strong>
+    </div>
+    <div class="topbar-right">
+      <button class="icon-btn" id="quickAddBtn" title="Add expense">＋</button>
+      <button class="icon-btn" id="profileBtn" title="Settings">⚙️</button>
+    </div>
+  </header>
+
+  <!-- ---------- DASHBOARD ---------- -->
+  <section class="view" id="view-dashboard">
+    <div class="month-switch">
+      <button class="chip-btn" id="prevMonth">‹</button>
+      <span id="monthLabel">This month</span>
+      <button class="chip-btn" id="nextMonth">›</button>
+    </div>
+
+    <!-- Guard-stop / budget hero -->
+    <div class="card guard" id="guardCard">
+      <div class="guard-head">
+        <div>
+          <div class="guard-label">Spent this month</div>
+          <div class="guard-amount" id="guardSpent">—</div>
+        </div>
+        <div class="guard-right">
+          <div class="guard-sub" id="guardLimit">no limit set</div>
+          <div class="guard-pill" id="guardPill">—</div>
+        </div>
+      </div>
+      <div class="guard-bar"><div class="guard-fill" id="guardFill"></div><div class="guard-pace" id="guardPace" title="Where you should be today"></div></div>
+      <div class="guard-foot">
+        <span id="guardSafe">—</span>
+        <span id="guardProjection"></span>
+      </div>
+      <div class="guard-alert hidden" id="guardAlert"></div>
+    </div>
+
+    <!-- Quick stat tiles -->
+    <div class="tiles">
+      <div class="tile"><div class="tile-label">Income</div><div class="tile-val" id="statIncome">—</div></div>
+      <div class="tile"><div class="tile-label">Net</div><div class="tile-val" id="statNet">—</div></div>
+      <div class="tile"><div class="tile-label">Today</div><div class="tile-val" id="statToday">—</div></div>
+      <div class="tile"><div class="tile-label">Txns</div><div class="tile-val" id="statCount">—</div></div>
+    </div>
+
+    <!-- Needs / Wants / Savings split (CFP 50/30/20) -->
+    <div class="card">
+      <div class="card-title">Needs vs Wants vs Savings <span class="hint">(50 / 30 / 20 target)</span></div>
+      <div class="split-bar" id="splitBar"></div>
+      <div class="split-legend" id="splitLegend"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Where your money goes</div>
+      <div class="chart-wrap"><canvas id="categoryChart"></canvas></div>
+      <div class="bars" id="categoryBars"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Daily spend trend</div>
+      <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">By account / card</div>
+        <div class="bars" id="accountBars"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Top merchants</div>
+        <div class="bars" id="merchantBars"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ---------- TRANSACTIONS ---------- -->
+  <section class="view hidden" id="view-transactions">
+    <div class="filters" id="txnFilters">
+      <input type="search" id="txnSearch" placeholder="🔎 Search merchant / note" />
+      <select id="txnAccountFilter"><option value="">All accounts</option></select>
+      <select id="txnCategoryFilter"><option value="">All categories</option></select>
+      <select id="txnTypeFilter">
+        <option value="">All types</option>
+        <option value="expense">Expense</option>
+        <option value="income">Income</option>
+        <option value="transfer">Transfer</option>
+      </select>
+    </div>
+    <div id="txnList" class="txn-list"></div>
+  </section>
+
+  <!-- ---------- ADD (import hub) ---------- -->
+  <section class="view hidden" id="view-add">
+    <div class="seg wide" id="addToggle">
+      <button class="seg-btn active" data-add="manual">Manual</button>
+      <button class="seg-btn" data-add="screenshot">Screenshot</button>
+      <button class="seg-btn" data-add="message">Message</button>
+    </div>
+
+    <!-- manual -->
+    <form id="manualForm" class="card add-pane" data-pane="manual">
+      <div class="amount-input">
+        <span class="cur" id="curSign">₹</span>
+        <input name="amount" id="manualAmount" type="number" inputmode="decimal" step="0.01" placeholder="0" required />
+      </div>
+      <div class="type-seg" id="typeSeg">
+        <button type="button" class="active" data-type="expense">Expense</button>
+        <button type="button" data-type="income">Income</button>
+        <button type="button" data-type="transfer">Transfer</button>
+      </div>
+      <label class="field"><span>Category</span><select name="categoryId" id="manualCategory"></select></label>
+      <label class="field"><span>Account / Card</span><select name="accountId" id="manualAccount"></select></label>
+      <label class="field"><span>Merchant</span><input name="merchant" type="text" placeholder="Swiggy, Shell, Amazon…" /></label>
+      <div class="row-2">
+        <label class="field"><span>Date</span><input name="date" id="manualDate" type="date" /></label>
+        <label class="field"><span>Note</span><input name="note" type="text" placeholder="optional" /></label>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Add transaction</button>
+      <p class="auth-msg" id="manualMsg"></p>
+    </form>
+
+    <!-- screenshot -->
+    <div class="card add-pane hidden" data-pane="screenshot">
+      <p class="muted">Upload screenshots from GPay / PhonePe / your bank app / a card statement. The AI reads every transaction and you confirm before saving.</p>
+      <input type="file" id="shotInput" accept="image/*" multiple capture="environment" hidden />
+      <button class="btn btn-ghost btn-block" id="shotPick">📷 Choose screenshot(s)</button>
+      <div id="shotPreview" class="shot-preview"></div>
+      <button class="btn btn-primary btn-block hidden" id="shotScan">Scan with AI</button>
+      <p class="auth-msg" id="shotMsg"></p>
+    </div>
+
+    <!-- message -->
+    <div class="card add-pane hidden" data-pane="message">
+      <p class="muted">Paste a bank / UPI / credit-card SMS. We parse the amount, merchant and type automatically.</p>
+      <textarea id="msgText" rows="5" placeholder="Rs.450.00 debited from a/c XX1234 on 12-06 to SWIGGY. UPI Ref 4567..."></textarea>
+      <button class="btn btn-primary btn-block" id="msgParse">Parse message</button>
+      <p class="auth-msg" id="msgMsg"></p>
+    </div>
+
+    <!-- review parsed rows -->
+    <div class="card hidden" id="reviewCard">
+      <div class="card-title">Review &amp; confirm <span class="hint" id="reviewCount"></span></div>
+      <div id="reviewList" class="review-list"></div>
+      <button class="btn btn-primary btn-block" id="reviewSave">Save all</button>
+    </div>
+  </section>
+
+  <!-- ---------- COACH ---------- -->
+  <section class="view hidden" id="view-coach">
+    <div class="coach-intro card">
+      <strong>💬 Penny — your money coach</strong>
+      <p class="muted">Ask where you’re overspending, how to cut back, or how to hit your savings goal. Penny sees your real numbers.</p>
+      <div class="coach-suggest" id="coachSuggest"></div>
+    </div>
+    <div id="chatLog" class="chat-log"></div>
+    <form id="chatForm" class="chat-input">
+      <input id="chatText" type="text" placeholder="Ask Penny…" autocomplete="off" />
+      <button class="btn btn-primary" type="submit">➤</button>
+    </form>
+  </section>
+
+  <!-- ---------- SETTINGS ---------- -->
+  <section class="view hidden" id="view-settings">
+    <div class="card">
+      <div class="card-title">Monthly budget &amp; guard-stop</div>
+      <label class="field"><span>Monthly spending limit (₹)</span><input id="setLimit" type="number" inputmode="decimal" placeholder="15000" /></label>
+      <label class="field"><span>Monthly income (₹, optional)</span><input id="setIncome" type="number" inputmode="decimal" placeholder="60000" /></label>
+      <label class="field"><span>Monthly savings goal (₹, optional)</span><input id="setSavings" type="number" inputmode="decimal" placeholder="12000" /></label>
+      <button class="btn btn-primary btn-block" id="saveBudgetBtn">Save budget</button>
+      <p class="auth-msg" id="budgetMsg"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Accounts &amp; cards <button class="mini-btn" id="addAccountBtn">＋ Add</button></div>
+      <div id="accountList" class="acct-list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Per-category caps <span class="hint">(optional envelopes)</span></div>
+      <div id="catBudgetList" class="catbud-list"></div>
+      <button class="btn btn-ghost btn-block" id="saveCatBudgets">Save category caps</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Account</div>
+      <div class="acct-line"><span id="meName">—</span></div>
+      <button class="btn btn-ghost btn-block" id="changePassBtn">Change password</button>
+      <button class="btn btn-danger-ghost btn-block" id="logoutBtn">Log out</button>
+    </div>
+  </section>
+
+  <!-- ---------- BOTTOM NAV ---------- -->
+  <nav class="tabbar">
+    <button class="tab active" data-view="dashboard"><span>📊</span>Dashboard</button>
+    <button class="tab" data-view="transactions"><span>🧾</span>Activity</button>
+    <button class="tab tab-add" data-view="add"><span>＋</span></button>
+    <button class="tab" data-view="coach"><span>💬</span>Coach</button>
+    <button class="tab" data-view="settings"><span>⚙️</span>Settings</button>
+  </nav>
+</div>
+
+<!-- ===================== MODAL ===================== -->
+<div class="modal-backdrop hidden" id="modalBackdrop">
+  <div class="modal" id="modal">
+    <div class="modal-head"><strong id="modalTitle"></strong><button class="icon-btn" id="modalClose">✕</button></div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js" defer></script>
+</body>
+</html>
