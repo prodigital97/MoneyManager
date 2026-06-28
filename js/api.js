@@ -23,16 +23,22 @@
     }
     var body = Object.assign({ action: action, username: session.username, token: session.token }, payload || {});
     var res;
+    // AI actions can run for a while on the server; give them a longer leash.
+    var slow = action === 'parseScreenshot' || action === 'coachChat' || action === 'parseMessage';
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, slow ? 90000 : 25000);
     try {
       // text/plain avoids a CORS preflight against Apps Script.
       res = await fetch(window.CONFIG.API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal: ctrl.signal
       });
     } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('That took too long and timed out. Please try again.');
       throw new Error('Network error. Check your connection and the API URL.');
-    }
+    } finally { clearTimeout(timer); }
     var json;
     try { json = await res.json(); } catch (e) { throw new Error('Bad response from server.'); }
     if (!json.ok) {

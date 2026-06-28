@@ -843,17 +843,16 @@ function handleParseMessage(body) {
   var text = String(body.text || '').trim();
   if (!text) throw new Error('Paste a transaction message.');
 
+  // Regex fast-path FIRST: most bank/UPI SMS parse instantly with no AI call,
+  // which keeps this reliable (and free) even when AI is slow or not set up.
+  // Keyword detection fills in a sensible category; the user can fix it on review.
   var quick = quickParseSms(text);
+  if (quick) return { transactions: mapExtracted(user.username, [quick]), source: 'regex' };
+
+  // Only when the rules can't find an amount do we ask the AI.
   var key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) throw new Error('Could not read that automatically. Add the transaction manually, or set up the AI (GEMINI_API_KEY).');
 
-  // No AI configured: fall back to the regex fast-path (category defaults to Misc;
-  // the user can fix it on the review screen).
-  if (!key) {
-    if (quick) return { transactions: mapExtracted(user.username, [quick]), source: 'regex' };
-    throw new Error('Could not read that automatically (and AI is not set up). Add it manually.');
-  }
-
-  // AI gives proper categorisation, so prefer it when available.
   var prompt = extractionPrompt(user.username) +
     '\n\nParse the following bank / UPI / credit-card SMS or notification text. It may contain one or more transactions:\n"""\n' + text.slice(0, 4000) + '\n"""';
   var payload = {
@@ -892,7 +891,39 @@ function quickParseSms(text) {
   var mM = t.match(/\b(?:to|at|towards|vpa|info:?)\s+([A-Za-z0-9 ._@&-]{2,40})/i);
   if (mM) merch = mM[1].replace(/\b(on|ref|upi|avl|bal|info).*$/i, '').trim();
 
-  return { amount: amount, type: type, merchant: merch, note: t.slice(0, 200), date: todayStr() };
+  // Try to read the transaction date out of the message (dd-mm-yy, dd/mm, yyyy-mm-dd…).
+  var date = todayStr();
+  var dM = t.match(/\bon\s+(\d{4}-\d{2}-\d{2})/i) || t.match(/\bon\s+(\d{1,2}[\/\-][A-Za-z]{3}[\/\-]?\d{0,4})/i) || t.match(/\bon\s+(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i);
+  if (dM) { var nd = formatDate(dM[1]); if (/^\d{4}-\d{2}-\d{2}$/.test(nd)) date = nd; }
+
+  return { amount: amount, type: type, merchant: merch, category: guessCategory(t + ' ' + merch), note: t.slice(0, 200), date: date };
+}
+
+/* Best-effort category guess from merchant/SMS keywords. Returns a default
+ * category NAME (must match a seeded category) or '' to fall through to Misc. */
+function guessCategory(s) {
+  s = String(s).toLowerCase();
+  var rules = [
+    [/swiggy|zomato|eatsure|eat sure|box8|faasos/, 'Online Delivery'],
+    [/blinkit|zepto|bigbasket|big basket|instamart|dmart|d-mart|grofers|jiomart/, 'Groceries'],
+    [/uber|ola |olacabs|rapido|namma yatri/, 'Cabs / Ride-share'],
+    [/petrol|diesel|fuel|hpcl|iocl|bpcl|indian oil|bharat petroleum|hp |shell|essar/, 'Fuel'],
+    [/service cent|car service|garage|workshop|puncture|tyre|automobile/, 'Vehicle / Parking'],
+    [/netflix|prime video|hotstar|disney|spotify|youtube|sony liv|zee5|jiocinema|jio cinema|subscription/, 'OTT / Subscriptions'],
+    [/bookmyshow|pvr|inox|cinema|cinepolis|movie/, 'Movies'],
+    [/amazon|flipkart|myntra|ajio|meesho|nykaa|tatacliq/, 'General Shopping'],
+    [/pharmacy|pharmeasy|apollo|1mg|netmeds|medplus|chemist|medical store/, 'Pharmacy'],
+    [/hospital|clinic|diagnostic|lab |pathology|doctor/, 'Doctor / Medical'],
+    [/dominos|pizza|mcdonald|kfc|burger|starbucks|cafe|coffee|restaurant|hotel |dhaba|biryani/, 'Restaurants'],
+    [/electricity|power|mseb|bescom|adani electric|tata power|water bill/, 'Electricity / Water'],
+    [/airtel|jio|vodafone|vi |bsnl|broadband|wifi|recharge/, 'Internet / Mobile'],
+    [/rent|landlord|emi|loan/, 'Rent / EMI'],
+    [/gym|cult|fitness|gold gym/, 'Gym / Fitness'],
+    [/irctc|makemytrip|goibibo|ixigo|indigo|vistara|air india|oyo|airbnb|flight|hotel booking/, 'Travel & Hotels'],
+    [/salary|credited by|neft cr|imps cr|interest/, 'Income']
+  ];
+  for (var i = 0; i < rules.length; i++) if (rules[i][0].test(s)) return rules[i][1];
+  return '';
 }
 
 function handleCoachChat(body) {
