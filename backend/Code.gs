@@ -1118,6 +1118,10 @@ function toBool(v) {
 }
 function dedupe(arr) { var s = {}, o = []; arr.forEach(function (x) { if (!s[x]) { s[x] = 1; o.push(x); } }); return o; }
 
+function jsonOutput(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
 /** Run once manually to pre-create the sheets/headers (optional). */
 function setup() {
   getSheet(USERS_SHEET, USER_HEADERS);
