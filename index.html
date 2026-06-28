@@ -233,6 +233,23 @@
       <button class="btn btn-ghost btn-block" id="saveCatBudgets">Save category caps</button>
     </div>
 
+    <div class="card hidden" id="adminCard">
+      <div class="card-title">🛠️ AI usage &amp; cost <button class="mini-btn" id="adminRefresh">↻ Refresh</button></div>
+      <div class="tiles" id="adminTiles"></div>
+      <div class="admin-block">
+        <div class="admin-sub">By type</div>
+        <div class="bars" id="adminByKind"></div>
+      </div>
+      <div class="admin-block">
+        <div class="admin-sub">By user</div>
+        <div class="bars" id="adminByUser"></div>
+      </div>
+      <div class="admin-block">
+        <div class="admin-sub">Recent API calls</div>
+        <div class="admin-log" id="adminRecent"></div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-title">Account</div>
       <div class="acct-line"><span id="meName">—</span></div>

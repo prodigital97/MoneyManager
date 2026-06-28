@@ -665,6 +665,51 @@
     $('#setSavings').value = STATE.profile.savingsGoal || '';
     renderAccountList();
     renderCatBudgets();
+    if (STATE.user && STATE.user.isAdmin) {
+      $('#adminCard').classList.remove('hidden');
+      loadAdmin();
+    }
+  }
+
+  async function loadAdmin() {
+    try {
+      var d = await API.adminScans();
+      var tiles = $('#adminTiles');
+      tiles.innerHTML =
+        tile('Total ₹', fmtFull(d.totalCostInr)) +
+        tile('This month', fmtFull(d.monthCostInr)) +
+        tile('Today', fmtFull(d.todayCostInr)) +
+        tile('Calls', d.totalCalls);
+      tiles.innerHTML += tile('Avg/call', fmtFull(d.avgCostInr)) + tile('Avg tokens', d.avgTokens) +
+        tile('≈ USD', '$' + (d.totalCostUsd || 0)) + tile('', '');
+      $('#adminByKind').innerHTML = barsFor(d.byKind, function (r) { return kindIcon(r.kind) + ' ' + r.kind + ' · ' + r.calls + ' calls'; });
+      $('#adminByUser').innerHTML = barsFor(d.byUser, function (r) { return '👤 ' + r.username + ' · ' + r.calls + ' calls'; });
+      renderAdminRecent(d.recent);
+    } catch (err) { toast(err.message, 'err'); }
+  }
+  function tile(label, val) { return '<div class="tile"><div class="tile-label">' + label + '</div><div class="tile-val">' + val + '</div></div>'; }
+  function kindIcon(k) { return ({ screenshot: '📷', sms: '💬', coach: '🧠' })[k] || '🔹'; }
+  function barsFor(list, labelFn) {
+    if (!list || !list.length) return '<div class="muted">No AI calls yet.</div>';
+    var max = list[0].costInr || 1;
+    return list.map(function (r) {
+      return '<div class="bar-row"><div class="bar-ico"></div>' +
+        '<div><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(4, (r.costInr / max) * 100) + '%;background:var(--accent)"></div></div>' +
+        '<div class="bar-name" style="margin-top:5px">' + labelFn(r) + '</div></div>' +
+        '<div class="bar-amt">' + fmtFull(r.costInr) + '</div></div>';
+    }).join('');
+  }
+  function renderAdminRecent(recent) {
+    var wrap = $('#adminRecent');
+    if (!recent || !recent.length) { wrap.innerHTML = '<div class="muted">No API calls logged yet.</div>'; return; }
+    wrap.innerHTML = recent.map(function (r) {
+      var when = new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      var detail = r.kind + (r.items ? ' · ' + r.items + ' txns' : '') + (r.tokens ? ' · ' + r.tokens + ' tok' : '');
+      return '<div class="alog-row"><div class="alog-kind">' + kindIcon(r.kind) + '</div>' +
+        '<div class="alog-mid"><div class="alog-top">' + r.username + ' · ' + when + '</div>' +
+        '<div class="alog-sub">' + detail + '</div></div>' +
+        '<div class="alog-cost">' + fmtFull(r.costInr) + '</div></div>';
+    }).join('');
   }
 
   function initSettings() {
@@ -688,6 +733,7 @@
       } catch (err) { toast(err.message, 'err'); }
     });
     $('#addAccountBtn').addEventListener('click', function () { openAccountEditor(null); });
+    $('#adminRefresh').addEventListener('click', loadAdmin);
     $('#logoutBtn').addEventListener('click', function () { API.clearSession(); location.reload(); });
     $('#changePassBtn').addEventListener('click', openChangePassword);
   }

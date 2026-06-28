@@ -207,6 +207,17 @@ textarea { resize: vertical; }
 .catbud-row { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; }
 .catbud-row label { font-size: 13px; display: flex; align-items: center; gap: 6px; }
 
+/* ---------------- Admin ---------------- */
+.admin-block { margin-top: 14px; }
+.admin-sub { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 8px; }
+.admin-log { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.alog-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; }
+.alog-kind { font-size: 15px; width: 22px; text-align: center; }
+.alog-mid { min-width: 0; }
+.alog-top { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alog-sub { font-size: 11px; color: var(--faint); }
+.alog-cost { font-size: 13px; font-weight: 800; white-space: nowrap; color: var(--accent-2); }
+
 /* ---------------- Tabbar ---------------- */
 .tabbar { position: fixed; bottom: 0; left: 0; right: 0; height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom); max-width: 520px; margin: 0 auto;

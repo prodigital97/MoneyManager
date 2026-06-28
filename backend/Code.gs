@@ -1045,22 +1045,47 @@ function handleAdminScans(body) {
   requireAdmin(body);
   var rows = getSheet(SCAN_SHEET, SCAN_HEADERS).getDataRange().getValues();
   var idx = colIndex(SCAN_HEADERS);
-  var totalInr = 0, count = 0, byUser = {};
-  var recent = [];
+  var monthPrefix = currentMonth();          // YYYY-MM
+  var totalInr = 0, totalUsd = 0, monthInr = 0, todayInr = 0, count = 0, tokens = 0;
+  var byUser = {}, byKind = {}, byModel = {}, recent = [];
+  var today = todayStr();
   for (var i = 1; i < rows.length; i++) {
     if (!rows[i][idx.at]) continue;
     count++;
-    var inr = Number(rows[i][idx.costInr]) || 0; totalInr += inr;
+    var at = String(rows[i][idx.at]);
+    var inr = Number(rows[i][idx.costInr]) || 0;
+    var usd = Number(rows[i][idx.costUsd]) || 0;
+    var tok = Number(rows[i][idx.totalTokens]) || 0;
+    totalInr += inr; totalUsd += usd; tokens += tok;
+    if (at.slice(0, 7) === monthPrefix) monthInr += inr;
+    if (at.slice(0, 10) === today) todayInr += inr;
     var u = String(rows[i][idx.username] || 'unknown');
     if (!byUser[u]) byUser[u] = { username: u, calls: 0, costInr: 0 };
     byUser[u].calls++; byUser[u].costInr += inr;
-    recent.push({ at: String(rows[i][idx.at]), username: u, kind: String(rows[i][idx.kind]), items: Number(rows[i][idx.items]) || 0, costInr: Math.round(inr * 1000) / 1000 });
+    var k = String(rows[i][idx.kind] || 'other');
+    if (!byKind[k]) byKind[k] = { kind: k, calls: 0, costInr: 0 };
+    byKind[k].calls++; byKind[k].costInr += inr;
+    var m = String(rows[i][idx.model] || '?');
+    if (!byModel[m]) byModel[m] = { model: m, calls: 0, costInr: 0 };
+    byModel[m].calls++; byModel[m].costInr += inr;
+    recent.push({
+      at: at, username: u, kind: k, model: m,
+      images: Number(rows[i][idx.images]) || 0, items: Number(rows[i][idx.items]) || 0,
+      tokens: tok, costInr: Math.round(inr * 1000) / 1000
+    });
   }
   recent.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+  function arr(o, key) { return Object.keys(o).map(function (x) { return o[x]; }).sort(function (a, b) { return b.costInr - a.costInr; }); }
   return {
-    totalCalls: count, totalCostInr: Math.round(totalInr * 100) / 100,
-    byUser: Object.keys(byUser).map(function (k) { return byUser[k]; }).sort(function (a, b) { return b.costInr - a.costInr; }),
-    recent: recent.slice(0, 50)
+    totalCalls: count,
+    totalCostInr: Math.round(totalInr * 100) / 100,
+    totalCostUsd: Math.round(totalUsd * 1e5) / 1e5,
+    monthCostInr: Math.round(monthInr * 100) / 100,
+    todayCostInr: Math.round(todayInr * 1000) / 1000,
+    avgCostInr: count ? Math.round((totalInr / count) * 1000) / 1000 : 0,
+    avgTokens: count ? Math.round(tokens / count) : 0,
+    byUser: arr(byUser), byKind: arr(byKind), byModel: arr(byModel),
+    recent: recent.slice(0, 60)
   };
 }
 
