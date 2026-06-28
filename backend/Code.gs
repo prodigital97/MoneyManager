@@ -780,17 +780,32 @@ function geminiGenerate(key, payload, models) {
 function extractionPrompt(username) {
   var cats = getUserCategories(username);
   var catList = cats.map(function (c) { return c.name + ' [' + c.group + ']'; }).join(', ');
+  var today = todayStr();
   return 'You extract expense transactions for a personal money tracker (India-first, currency ₹ INR by default).\n' +
+    'TODAY\'S DATE IS ' + today + '. You do NOT otherwise know the current date — always use this value as "today".\n' +
     'Categorise each transaction into the SINGLE best-fitting category NAME from this list (use the exact name):\n' + catList + '.\n' +
     'Rules:\n' +
     '- "type" is "expense" for money going out (debit/paid/spent), "income" for money received (credit/refund/salary), "transfer" for card bill payments or moving money between own accounts.\n' +
     '- Food ordered on Swiggy/Zomato/EatSure = "Online Delivery". Petrol/diesel/HP/IOC/Shell = "Fuel". Netflix/Prime/Hotstar/Spotify = "OTT / Subscriptions". BookMyShow/PVR/INOX = "Movies". Blinkit/Zepto/BigBasket groceries = "Groceries". Uber/Ola/Rapido = "Cabs / Ride-share".\n' +
     '- "amount" is a positive number, no currency symbol or commas.\n' +
-    '- "date" in YYYY-MM-DD. If only day/month is visible, assume the current year. If no date, use today.\n' +
+    '- "date" in YYYY-MM-DD. Only use a date that is ACTUALLY PRINTED in the image. If only day+month are printed, use ' + today.slice(0, 4) + ' as the year. If NO date is printed (e.g. a shopping cart or order summary), return "' + today + '". NEVER invent or guess a date from memory, and never output a year before ' + today.slice(0, 4) + ' unless it is explicitly printed.\n' +
     '- "merchant" = the payee/shop/app name, cleaned up.\n' +
     '- "note" = anything useful (UPI ref, last 4 digits of card/account if shown).\n' +
     'Return ONLY JSON, no markdown: {"transactions":[{"date":"YYYY-MM-DD","amount":number,"type":"expense|income|transfer","category":string,"merchant":string,"note":string}]}. ' +
     'If nothing is a transaction, return {"transactions":[]}.';
+}
+
+/* Keep AI/regex dates sane: a real, parseable date that isn't in the future and
+ * isn't an obviously hallucinated old year. Anything else falls back to today
+ * (the server knows the true date; the model does not). */
+function sanitizeDate(s) {
+  var today = todayStr();
+  if (!s) return today;
+  var d = formatDate(s);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return today;
+  if (d > today) return today;                          // no future-dated spends
+  if (Number(d.slice(0, 4)) < Number(today.slice(0, 4)) - 1) return today;  // stale hallucinated year
+  return d;
 }
 
 function mapExtracted(username, list) {
@@ -801,7 +816,7 @@ function mapExtracted(username, list) {
   return (list || []).map(function (t) {
     var cid = byName[String(t.category || '').toLowerCase()] || miscId;
     return {
-      date: t.date ? formatDate(t.date) : todayStr(),
+      date: sanitizeDate(t.date),
       amount: Math.abs(Number(t.amount) || 0),
       type: ['expense', 'income', 'transfer'].indexOf(t.type) >= 0 ? t.type : 'expense',
       categoryId: cid, category: t.category || '',
