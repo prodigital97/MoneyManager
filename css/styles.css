@@ -123,6 +123,21 @@ textarea { resize: vertical; }
 .guard-alert.critical { background: rgba(239,68,68,.12); color: #fca5a5; border: 1px solid rgba(239,68,68,.35); }
 .guard-alert.stop { background: rgba(239,68,68,.2); color: #fecaca; border: 1px solid var(--bad); }
 
+/* ---------------- Upcoming bills ---------------- */
+.bills-list { display: flex; flex-direction: column; gap: 9px; }
+.bill-row { display: grid; grid-template-columns: 38px 1fr auto; gap: 11px; align-items: center; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.bill-row.soon { border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.08); }
+.bill-row.due { border-color: var(--bad); background: rgba(239,68,68,.1); }
+.bill-ico { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-size: 17px; color: #06121f; font-weight: 800; }
+.bill-mid { min-width: 0; }
+.bill-name { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bill-sub { font-size: 12px; color: var(--muted); }
+.bill-right { text-align: right; white-space: nowrap; }
+.bill-when { font-size: 13px; font-weight: 800; }
+.bill-when.soon { color: #fbbf24; }
+.bill-when.due { color: #f87171; }
+.bill-amt { font-size: 11.5px; color: var(--faint); }
+
 /* ---------------- Tiles ---------------- */
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 10px; text-align: center; }

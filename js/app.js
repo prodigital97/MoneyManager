@@ -192,6 +192,7 @@
       STATE.dashboard = d;
       renderGuard(d.budget);
       renderTiles(d);
+      renderUpcomingBills(d.byAccount);
       renderSplit(d.byKind);
       renderCategory(d.byCategory);
       renderTrend(d.trend);
@@ -237,6 +238,45 @@
     }
     if (msg) { alert.className = 'guard-alert ' + cls; alert.textContent = msg; alert.classList.remove('hidden'); }
     else alert.classList.add('hidden');
+  }
+
+  // Next bill date for a card given its billing-cycle day-of-month.
+  function nextBillDate(billDay) {
+    var now = new Date();
+    function clamped(year, month) { // month 0-based; clamp day to month length
+      var last = new Date(year, month + 1, 0).getDate();
+      return new Date(year, month, Math.min(billDay, last));
+    }
+    var d = clamped(now.getFullYear(), now.getMonth());
+    var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (d < todayMid) d = clamped(now.getFullYear(), now.getMonth() + 1);
+    var days = Math.round((d - todayMid) / 86400000);
+    return { date: d, days: days };
+  }
+
+  function renderUpcomingBills(byAccount) {
+    var card = $('#billsCard'), list = $('#billsList');
+    var spendBy = {}; (byAccount || []).forEach(function (a) { spendBy[a.id] = a.total; });
+    var cards = STATE.accounts.filter(function (a) { return a.type === 'credit_card' && a.billingCycleDay > 0; })
+      .map(function (a) { var nb = nextBillDate(a.billingCycleDay); return { a: a, days: nb.days, date: nb.date }; })
+      .sort(function (x, y) { return x.days - y.days; });
+    if (!cards.length) { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    list.innerHTML = '';
+    cards.forEach(function (c) {
+      var urgency = c.days <= 3 ? 'due' : c.days <= 7 ? 'soon' : '';
+      var when = c.days === 0 ? 'Due today' : c.days === 1 ? 'Due tomorrow' : 'in ' + c.days + ' days';
+      var dateStr = c.date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      var spent = spendBy[c.a.id] || 0;
+      var row = el('div', 'bill-row ' + urgency);
+      row.innerHTML =
+        '<div class="bill-ico" style="background:' + (c.a.color || '#3b82f6') + '">💳</div>' +
+        '<div class="bill-mid"><div class="bill-name">' + c.a.name + (c.a.last4 ? ' ••' + c.a.last4 : '') + '</div>' +
+        '<div class="bill-sub">Bill date ' + dateStr + (spent ? ' · ' + fmt(spent) + ' this month' : '') + '</div></div>' +
+        '<div class="bill-right"><div class="bill-when ' + urgency + '">' + when + '</div>' +
+        (c.a.creditLimit ? '<div class="bill-amt">limit ' + fmt(c.a.creditLimit) + '</div>' : '') + '</div>';
+      list.appendChild(row);
+    });
   }
 
   function renderTiles(d) {
