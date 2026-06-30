@@ -41,7 +41,7 @@ var ACCOUNT_HEADERS = ['id', 'username', 'name', 'type', 'issuer', 'last4', 'cre
                        'billingCycleDay', 'openingBalance', 'color', 'archived', 'createdAt'];
 // type: expense | income | transfer   |   source: manual | screenshot | sms | recurring
 var TXN_HEADERS     = ['id', 'username', 'date', 'amount', 'type', 'accountId', 'categoryId',
-                       'merchant', 'note', 'source', 'tags', 'createdAt', 'updatedAt'];
+                       'merchant', 'note', 'source', 'tags', 'createdAt', 'updatedAt', 'clientId'];
 // kind: need | want | saving | income | transfer   |   group = display bucket
 var CAT_HEADERS     = ['id', 'username', 'name', 'group', 'kind', 'icon', 'color', 'archived', 'createdAt'];
 // Budgets keyed by username+month(YYYY-MM). limitsJson = { overall, perCategory:{catId:amt} }
@@ -89,6 +89,8 @@ var DEFAULT_CATEGORIES = [
   ['Personal',         'Personal Care',         'want',  '💇', '#eab308'],
   ['Personal',         'Education',             'need',  '📚', '#3b82f6'],
   ['Travel',           'Travel & Hotels',       'want',  '✈️', '#06b6d4'],
+  ['Pets',             'Pet Food & Supplies',   'want',  '🐾', '#f97316'],
+  ['Pets',             'Vet & Pet Care',        'need',  '🐶', '#fb923c'],
   ['Money',            'Savings & Investments', 'saving','📈', '#10b981'],
   ['Money',            'Insurance',             'need',  '🛡️', '#059669'],
   ['Income',           'Income',                'income','💰', '#22c55e'],
@@ -187,8 +189,9 @@ function handleLogin(body) {
   }
   var token = Utilities.getUuid();
   sheet.getRange(found.row, idx.token + 1).setValue(token);
-  // Make sure categories exist for accounts created before this version.
+  // Make sure categories exist (and backfill any newly-added defaults, e.g. Pets).
   if (getUserCategories(username).length === 0) seedDefaults(username);
+  else ensureDefaultCategories(username);
   return {
     token: token,
     user: publicUser(username, found.values[idx.displayName], found.values[idx.email]),
@@ -362,6 +365,23 @@ function seedDefaults(username) {
   if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, CAT_HEADERS.length).setValues(rows);
 }
 
+// Add any default categories the user is missing (by name), without touching
+// existing ones. Lets us roll out new categories like "Pets" to old accounts.
+function ensureDefaultCategories(username) {
+  var sheet = getSheet(CAT_SHEET, CAT_HEADERS);
+  var values = sheet.getDataRange().getValues();
+  var idx = colIndex(CAT_HEADERS);
+  var have = {};
+  for (var i = 1; i < values.length; i++) {
+    if (normalizeUsername(values[i][idx.username]) === username) have[String(values[i][idx.name]).toLowerCase()] = true;
+  }
+  var add = [];
+  DEFAULT_CATEGORIES.forEach(function (c) {
+    if (!have[c[1].toLowerCase()]) add.push([Utilities.getUuid(), username, c[1], c[0], c[2], c[3], c[4], false, new Date().toISOString()]);
+  });
+  if (add.length) sheet.getRange(sheet.getLastRow() + 1, 1, add.length, CAT_HEADERS.length).setValues(add);
+}
+
 function getUserCategories(username) {
   var sheet = getSheet(CAT_SHEET, CAT_HEADERS);
   var values = sheet.getDataRange().getValues();
@@ -485,15 +505,35 @@ function buildTxnRecord(username, t) {
     accountId: String(t.accountId || ''), categoryId: String(t.categoryId || ''),
     merchant: String(t.merchant || '').slice(0, 120), note: String(t.note || '').slice(0, 300),
     source: String(t.source || 'manual'), tags: String(t.tags || ''),
-    createdAt: now, updatedAt: now
+    createdAt: now, updatedAt: now, clientId: String(t.clientId || '')
   };
+}
+
+// Look up an already-saved row by its client-generated idempotency key.
+function findTxnByClientId(values, idx, username, clientId) {
+  if (!clientId) return null;
+  for (var i = 1; i < values.length; i++) {
+    if (normalizeUsername(values[i][idx.username]) === username && String(values[i][idx.clientId]) === clientId) {
+      return txnFromRow(values[i], idx);
+    }
+  }
+  return null;
 }
 
 function handleAddTransaction(body) {
   var user = authUser(body);
-  var rec = buildTxnRecord(user.username, body.transaction || {});
-  getSheet(TXN_SHEET, TXN_HEADERS).appendRow(TXN_HEADERS.map(function (h) { return rec[h]; }));
-  return { transaction: txnFromRow(TXN_HEADERS.map(function (h) { return rec[h]; }), colIndex(TXN_HEADERS)),
+  var t = body.transaction || {};
+  var sheet = getSheet(TXN_SHEET, TXN_HEADERS);
+  var idx = colIndex(TXN_HEADERS);
+  // Idempotency: if this exact submission already landed (retry after a flaky
+  // network), return the existing row instead of creating a duplicate.
+  if (t.clientId) {
+    var dup = findTxnByClientId(sheet.getDataRange().getValues(), idx, user.username, String(t.clientId));
+    if (dup) return { transaction: dup, budget: computeBudgetStatus(user.username), duplicate: true };
+  }
+  var rec = buildTxnRecord(user.username, t);
+  sheet.appendRow(TXN_HEADERS.map(function (h) { return rec[h]; }));
+  return { transaction: txnFromRow(TXN_HEADERS.map(function (h) { return rec[h]; }), idx),
            budget: computeBudgetStatus(user.username) };
 }
 
@@ -503,13 +543,16 @@ function handleAddTransactions(body) {
   var list = body.transactions || [];
   if (!list.length) return { added: 0, transactions: [] };
   var sheet = getSheet(TXN_SHEET, TXN_HEADERS);
+  var idx = colIndex(TXN_HEADERS);
+  var existing = sheet.getDataRange().getValues();
   var rows = [], objs = [];
   list.forEach(function (t) {
+    if (t.clientId && findTxnByClientId(existing, idx, user.username, String(t.clientId))) return; // skip dupes
     var rec = buildTxnRecord(user.username, t);
     rows.push(TXN_HEADERS.map(function (h) { return rec[h]; }));
-    objs.push(txnFromRow(TXN_HEADERS.map(function (h) { return rec[h]; }), colIndex(TXN_HEADERS)));
+    objs.push(txnFromRow(TXN_HEADERS.map(function (h) { return rec[h]; }), idx));
   });
-  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, TXN_HEADERS.length).setValues(rows);
+  if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, TXN_HEADERS.length).setValues(rows);
   return { added: rows.length, transactions: objs, budget: computeBudgetStatus(user.username) };
 }
 
@@ -787,6 +830,7 @@ function extractionPrompt(username) {
     'Rules:\n' +
     '- "type" is "expense" for money going out (debit/paid/spent), "income" for money received (credit/refund/salary), "transfer" for card bill payments or moving money between own accounts.\n' +
     '- Food ordered on Swiggy/Zomato/EatSure = "Online Delivery". Petrol/diesel/HP/IOC/Shell = "Fuel". Netflix/Prime/Hotstar/Spotify = "OTT / Subscriptions". BookMyShow/PVR/INOX = "Movies". Blinkit/Zepto/BigBasket groceries = "Groceries". Uber/Ola/Rapido = "Cabs / Ride-share".\n' +
+    '- Pet food, cat/dog food, treats, litter, pet toys/supplies (Supertails, Heads Up For Tails, Drools, Whiskas, Pedigree, Petsutra) = "Pet Food & Supplies". Vet visits, pet grooming, vaccinations, pet medicine = "Vet & Pet Care".\n' +
     '- "amount" is a positive number, no currency symbol or commas.\n' +
     '- "date" in YYYY-MM-DD. Only use a date that is ACTUALLY PRINTED in the image. If only day+month are printed, use ' + today.slice(0, 4) + ' as the year. If NO date is printed (e.g. a shopping cart or order summary), return "' + today + '". NEVER invent or guess a date from memory, and never output a year before ' + today.slice(0, 4) + ' unless it is explicitly printed.\n' +
     '- "merchant" = the payee/shop/app name, cleaned up.\n' +
@@ -934,6 +978,8 @@ function guessCategory(s) {
     [/airtel|jio|vodafone|vi |bsnl|broadband|wifi|recharge/, 'Internet / Mobile'],
     [/rent|landlord|emi|loan/, 'Rent / EMI'],
     [/gym|cult|fitness|gold gym/, 'Gym / Fitness'],
+    [/supertails|headsupfortails|heads up for tails|petsutra|drools|pedigree|whiskas|cat food|dog food|pet food|petshop|pet shop|pet supplies/, 'Pet Food & Supplies'],
+    [/\bvet\b|veterinary|pet clinic|pet grooming/, 'Vet & Pet Care'],
     [/irctc|makemytrip|goibibo|ixigo|indigo|vistara|air india|oyo|airbnb|flight|hotel booking/, 'Travel & Hotels'],
     [/salary|credited by|neft cr|imps cr|interest/, 'Income']
   ];
@@ -1191,6 +1237,32 @@ function dedupe(arr) { var s = {}, o = []; arr.forEach(function (x) { if (!s[x])
 
 function jsonOutput(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* MAINTENANCE — run once from the Apps Script editor to remove duplicate
+ * transactions that were created before idempotency existed (e.g. the same
+ * manual entry saved many times after a flaky "network error").
+ * Edit USERNAME to your account, pick this function, click Run.
+ * It keeps the EARLIEST of each set of rows that share the same
+ * date+amount+type+merchant+category+account+note. */
+function removeDuplicateTransactions() {
+  var USERNAME = 'pronoy';   // <-- your username
+  var u = normalizeUsername(USERNAME);
+  var sheet = getSheet(TXN_SHEET, TXN_HEADERS);
+  var values = sheet.getDataRange().getValues();
+  var idx = colIndex(TXN_HEADERS);
+  var seen = {};
+  var toDelete = [];
+  for (var i = 1; i < values.length; i++) {
+    var r = values[i];
+    if (normalizeUsername(r[idx.username]) !== u) continue;
+    var key = [formatDate(r[idx.date]), r[idx.amount], r[idx.type], String(r[idx.merchant]).toLowerCase(),
+               r[idx.categoryId], r[idx.accountId], String(r[idx.note]).toLowerCase()].join('|');
+    if (seen[key]) toDelete.push(i + 1); else seen[key] = true;
+  }
+  // Delete from the bottom up so row indexes stay valid.
+  for (var j = toDelete.length - 1; j >= 0; j--) sheet.deleteRow(toDelete[j]);
+  Logger.log('Removed ' + toDelete.length + ' duplicate transaction(s).');
 }
 
 /** Run once manually to pre-create the sheets/headers (optional). */

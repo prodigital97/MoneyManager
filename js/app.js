@@ -37,6 +37,40 @@
     clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.add('hidden'); }, 2600);
   }
   function todayISO() { return new Date().toISOString().slice(0, 10); }
+  function uid() {
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+    return 'c-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  }
+  // Clamp an AI/regex date to something sane on the client too (belt & braces,
+  // works even if the backend hasn't been redeployed with sanitizeDate yet).
+  function clampDate(d) {
+    var today = todayISO();
+    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return today;
+    if (d > today) return today;
+    if (Number(d.slice(0, 4)) < Number(today.slice(0, 4)) - 1) return today;
+    return d;
+  }
+
+  /* ---- tap feedback: haptic (Android) + soft click (iOS via WebAudio) ---- */
+  var _audio = null;
+  function unlockAudio() {
+    try {
+      if (!_audio) _audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (_audio && _audio.state === 'suspended') _audio.resume();
+    } catch (e) {}
+  }
+  function tapFeedback() {
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+    try {
+      if (!_audio) return;
+      var o = _audio.createOscillator(), g = _audio.createGain();
+      o.type = 'triangle'; o.frequency.value = 530;
+      g.gain.setValueAtTime(0.05, _audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, _audio.currentTime + 0.08);
+      o.connect(g); g.connect(_audio.destination);
+      o.start(); o.stop(_audio.currentTime + 0.09);
+    } catch (e) {}
+  }
 
   /* ---------------- month range helpers ---------------- */
   function monthRange(offset) {
@@ -479,22 +513,29 @@
       $all('button', $('#typeSeg')).forEach(function (b) { b.classList.toggle('active', b.dataset.type === manualType); });
     });
 
+    var submitting = false;
     $('#manualForm').addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (submitting) return;                       // block double-taps
+      var btn = $('#manualForm button[type=submit]');
       var fd = new FormData($('#manualForm'));
       var t = {
         amount: fd.get('amount'), type: manualType, categoryId: fd.get('categoryId'),
         accountId: fd.get('accountId'), merchant: fd.get('merchant'),
-        date: fd.get('date') || todayISO(), note: fd.get('note'), source: 'manual'
+        date: fd.get('date') || todayISO(), note: fd.get('note'), source: 'manual',
+        clientId: uid()                             // idempotency: retries can't duplicate
       };
       if (!(Number(t.amount) > 0)) { setMsg('#manualMsg', 'Enter an amount.', 'err'); return; }
+      submitting = true; btn.disabled = true;
+      var label = btn.textContent; btn.innerHTML = '<span class="spinner"></span> Saving…';
+      setMsg('#manualMsg', '', '');
       try {
         var d = await API.addTransaction(t);
-        setMsg('#manualMsg', 'Saved ✓', 'ok');
         $('#manualForm').reset(); $('#manualDate').value = todayISO();
         if (d.budget) maybeGuardToast(d.budget);
-        toast('Transaction added', 'ok');
+        toast(d.duplicate ? 'Already saved ✓' : 'Transaction added ✓', 'ok');
       } catch (err) { setMsg('#manualMsg', err.message, 'err'); }
+      finally { submitting = false; btn.disabled = false; btn.textContent = label; }
     });
 
     initScreenshot();
@@ -568,7 +609,7 @@
 
   /* ---- review parsed rows ---- */
   function showReview(rows) {
-    STATE.parsed = rows.map(function (r) { return Object.assign({}, r); });
+    STATE.parsed = rows.map(function (r) { var c = Object.assign({}, r); c.date = clampDate(c.date); return c; });
     var card = $('#reviewCard'), list = $('#reviewList');
     $('#reviewCount').textContent = '(' + rows.length + ')';
     list.innerHTML = '';
@@ -608,7 +649,9 @@
   async function saveReviewed() {
     var rows = STATE.parsed.filter(Boolean).filter(function (r) { return Number(r.amount) > 0; });
     if (!rows.length) { toast('Nothing to save', 'err'); return; }
+    rows.forEach(function (r) { if (!r.clientId) r.clientId = uid(); });  // idempotent save
     $('#reviewSave').disabled = true;
+    var label = $('#reviewSave').textContent; $('#reviewSave').innerHTML = '<span class="spinner"></span> Saving…';
     try {
       var d = await API.addTransactions(rows);
       toast('Saved ' + d.added + ' transaction(s) ✓', 'ok');
@@ -618,7 +661,7 @@
       if (d.budget) maybeGuardToast(d.budget);
       if (STATE.monthOffset === 0) loadDashboard();
     } catch (err) { toast(err.message, 'err'); }
-    finally { $('#reviewSave').disabled = false; }
+    finally { $('#reviewSave').disabled = false; $('#reviewSave').textContent = label; }
   }
 
   /* ===========================================================
@@ -894,6 +937,12 @@
    * =========================================================== */
   document.addEventListener('DOMContentLoaded', function () {
     initNav(); initAdd(); initCoach(); initSettings(); initModal(); initTxnFilters();
+    // Unlock the audio context on the first touch (iOS requirement).
+    document.addEventListener('pointerdown', unlockAudio, { once: true });
+    // Tactile + audible feedback on any button/tab tap.
+    document.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('.btn,.tab,.icon-btn,.seg-btn,.chip-btn,.mini-btn,.type-seg button')) tapFeedback();
+    }, true);
     tryResume();
   });
 })();

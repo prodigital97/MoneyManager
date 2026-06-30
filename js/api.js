@@ -17,36 +17,51 @@
     localStorage.removeItem('mm_session');
   }
 
-  async function call(action, payload) {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function call(action, payload, opts) {
     if (!window.CONFIG || !window.CONFIG.API_URL || window.CONFIG.API_URL.indexOf('PASTE_') === 0) {
       throw new Error('API not configured. Open js/config.js and paste your Apps Script /exec URL.');
     }
+    opts = opts || {};
+    var retries = opts.retries || 0;   // only set for idempotent calls (carry a clientId)
     var body = Object.assign({ action: action, username: session.username, token: session.token }, payload || {});
-    var res;
     // AI actions can run for a while on the server; give them a longer leash.
     var slow = action === 'parseScreenshot' || action === 'coachChat' || action === 'parseMessage';
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, slow ? 90000 : 25000);
-    try {
-      // text/plain avoids a CORS preflight against Apps Script.
-      res = await fetch(window.CONFIG.API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(body),
-        signal: ctrl.signal
-      });
-    } catch (e) {
-      if (e && e.name === 'AbortError') throw new Error('That took too long and timed out. Please try again.');
-      throw new Error('Network error. Check your connection and the API URL.');
-    } finally { clearTimeout(timer); }
-    var json;
-    try { json = await res.json(); } catch (e) { throw new Error('Bad response from server.'); }
-    if (!json.ok) {
-      var msg = json.error || 'Request failed.';
-      if (/session expired|not authenticated/i.test(msg)) { clearSession(); window.dispatchEvent(new Event('mm-logout')); }
-      throw new Error(msg);
+
+    for (var attempt = 0; ; attempt++) {
+      var res, networkFail = false;
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, slow ? 90000 : 25000);
+      try {
+        // text/plain avoids a CORS preflight against Apps Script.
+        res = await fetch(window.CONFIG.API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(body),
+          signal: ctrl.signal
+        });
+      } catch (e) {
+        networkFail = true;
+      } finally { clearTimeout(timer); }
+
+      if (networkFail) {
+        // Flaky mobile networks drop Apps Script POSTs intermittently. For
+        // idempotent calls (clientId present) it's safe to retry — the server
+        // dedupes, so a retry can't create a duplicate.
+        if (attempt < retries) { await sleep(700 * (attempt + 1)); continue; }
+        throw new Error('Network error. Check your connection and try again.');
+      }
+
+      var json;
+      try { json = await res.json(); } catch (e) { throw new Error('Bad response from server.'); }
+      if (!json.ok) {
+        var msg = json.error || 'Request failed.';
+        if (/session expired|not authenticated/i.test(msg)) { clearSession(); window.dispatchEvent(new Event('mm-logout')); }
+        throw new Error(msg);
+      }
+      return json.data;
     }
-    return json.data;
   }
 
   window.API = {
@@ -71,8 +86,8 @@
     deleteCategory: function (id) { return call('deleteCategory', { id: id }); },
 
     getTransactions: function (filters) { return call('getTransactions', filters || {}); },
-    addTransaction: function (transaction) { return call('addTransaction', { transaction: transaction }); },
-    addTransactions: function (transactions) { return call('addTransactions', { transactions: transactions }); },
+    addTransaction: function (transaction) { return call('addTransaction', { transaction: transaction }, { retries: 2 }); },
+    addTransactions: function (transactions) { return call('addTransactions', { transactions: transactions }, { retries: 2 }); },
     updateTransaction: function (transaction) { return call('updateTransaction', { transaction: transaction }); },
     deleteTransaction: function (id) { return call('deleteTransaction', { id: id }); },
 
